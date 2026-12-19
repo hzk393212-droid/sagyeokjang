@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사격장</title>
+<meta name="claude:search" content="A first-person 3D shooting range game played in the browser with a modern rifle. Aim with the mouse, aim down a red-dot sight with right click, and hit bullseye targets at 10 to 45 meters within 60 seconds. Sunny desert range with dirt berms, moving targets, recoil, reload animation and score combos, like an FPS target practice or aim trainer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#9fc6e6;color:#fff;font:16px/1.5 "Noto Sans KR",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+[hidden]{display:none!important}
+#hud{position:fixed;inset:0;pointer-events:none}
+.box{position:absolute;background:rgba(10,14,20,.45);border-radius:12px;padding:10px 18px;backdrop-filter:blur(4px)}
+#scoreBox{left:20px;top:18px;min-width:180px}
+#scoreBox small{display:block;font-size:14px;opacity:.8}
+#score{font:44px/1 "Black Han Sans",sans-serif}
+#combo{color:#ffd54a;font-weight:700;font-size:15px;height:20px}
+#time{position:absolute;left:0;right:0;top:14px;text-align:center;font:46px/1 "Black Han Sans",sans-serif;text-shadow:0 2px 6px rgba(0,0,0,.5)}
+#time.low{color:#ff5a48}
+#ammoBox{right:20px;bottom:20px;text-align:right;min-width:230px}
+#ammo{font:52px/1 "Black Han Sans",sans-serif}
+#ammo.low{color:#ff6a55}
+#ammo span{font:22px "Noto Sans KR",sans-serif;opacity:.7}
+#bullets{display:flex;gap:3px;justify-content:flex-end;margin-top:6px}
+#bullets i{width:4px;height:11px;background:#ffcc5c;border-radius:1px}
+#bullets i.e{opacity:.15}
+#hint{position:absolute;left:0;right:0;top:calc(50% + 56px);text-align:center;font-weight:700;font-size:20px;color:#ffe08a;text-shadow:0 2px 4px #000}
+#cross{position:absolute;left:50%;top:50%}
+#cross i{position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#ff2a1f;box-shadow:0 0 6px 2px rgba(255,40,30,.6);opacity:0}
+#marker{position:absolute;left:50%;top:50%;opacity:0}
+#marker i{position:absolute;width:10px;height:2.5px;background:#fff;box-shadow:0 0 2px #000}
+.pop{position:absolute;transform:translate(-50%,-50%);font:26px "Black Han Sans",sans-serif;text-shadow:0 2px 4px rgba(0,0,0,.7);white-space:nowrap}
+.pop.bull{color:#ffd23a;font-size:32px}
+#overlay{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(180deg,rgba(20,26,34,.15),rgba(20,26,34,.65));cursor:pointer}
+#panel{text-align:center;padding:24px;max-width:860px}
+#panel h1{font:clamp(56px,9vw,96px)/1 "Black Han Sans",sans-serif;margin:0 0 8px;color:#ffd54a;text-shadow:0 4px 0 #7a4b10,0 8px 24px rgba(0,0,0,.5);letter-spacing:.06em}
+#panel p{margin:6px 0;text-shadow:0 1px 3px #000}
+#panel .lead{font-size:22px;font-weight:700}
+#panel .keys{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;margin:18px 0;font-size:16px}
+#panel kbd{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:1px 8px;margin-right:6px;font:inherit;font-weight:700}
+#panel .go{display:inline-block;margin-top:14px;font:30px "Black Han Sans",sans-serif;background:#ffd54a;color:#2a1a05;border-radius:14px;padding:10px 34px;box-shadow:0 5px 0 #a8741a}
+#panel .best{color:#ffd54a;font-weight:700}
+#panel .stats{display:flex;gap:28px;justify-content:center;flex-wrap:wrap;margin:14px 0;font-size:18px}
+#panel .stats b{display:block;font:34px "Black Han Sans",sans-serif}
+#panel .small{font-size:14px;opacity:.8}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:#1c232c;font-size:20px;z-index:5}
+@media (prefers-reduced-motion:reduce){#panel .go{box-shadow:none}}
+</style>
+</head>
+<body>
+<div id="loading">사격장 준비 중…</div>
+<div id="hud" hidden>
+  <div class="box" id="scoreBox"><small>점수</small><div id="score">0</div><div id="combo"></div></div>
+  <div id="time">1:00</div>
+  <div id="cross"></div>
+  <div id="dot"></div>
+  <div id="marker"></div>
+  <div id="hint"></div>
+  <div class="box" id="ammoBox"><div id="ammo">30 <span>/ 30</span></div><div id="bullets"></div></div>
+</div>
+<div id="overlay"><div id="panel"></div></div>
+
+<script src="rifle.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+
+{
+// ------------------------------------------------------------ 설정
+const ROUND_TIME = 60, MAG = 30, EYE = 1.6, RELOAD = 1.8;
+const TR = 0.45, TY = 1.35, RING = TR / 5;
+const SKY = 0x9fc6e6;
+const $ = id => document.getElementById(id);
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const rand = (a, b) => a + Math.random() * (b - a);
+
+let best = 0;
+try { best = +localStorage.getItem('range-best') || 0; } catch (e) {}
+window.claude?.hot?.snapshot?.(() => ({best}));
+if (window.claude?.hot?.data?.best) best = Math.max(best, window.claude.hot.data.best);
+
+// ------------------------------------------------------------ 렌더러 / 장면
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.autoClear = false;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.prepend(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 40, 150);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 300);
+camera.rotation.order = 'YXZ';
+const cam = {x: 0, z: 1.2, yaw: 0, pitch: 0};
+
+scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x8a6a45, 1.1));
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+sun.position.set(14, 30, 12);
+sun.target.position.set(0, 0, -30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -40, right: 40, top: 50, bottom: -50, near: 1, far: 120});
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+const flashLight = new THREE.PointLight(0xffc070, 0, 12, 2);
+scene.add(flashLight);
+
+// ------------------------------------------------------------ 텍스처 (코드로 그림)
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+const sandTex = canvasTex(256, 256, (g, w, h) => {
+  g.fillStyle = '#cdb88e'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#c4ae83'; g.fillRect(0, 0, w / 2, h / 2); g.fillRect(w / 2, h / 2, w / 2, h / 2);
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = `rgba(${Math.random() < .5 ? '90,70,40' : '255,245,220'},${Math.random() * .12})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+  }
+});
+sandTex.wrapS = sandTex.wrapT = THREE.RepeatWrapping;
+sandTex.repeat.set(20, 26);
+const puffTex = canvasTex(64, 64, (g) => {
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(170,140,100,1)'); gr.addColorStop(1, 'rgba(170,140,100,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+});
+const flashTex = canvasTex(128, 128, (g) => {
+  g.translate(64, 64);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, 64);
+  gr.addColorStop(0, 'rgba(255,255,220,1)'); gr.addColorStop(.25, 'rgba(255,200,90,.9)'); gr.addColorStop(1, 'rgba(255,120,20,0)');
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, r = i % 2 ? 22 : 64; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  g.fill();
+});
+
+// ------------------------------------------------------------ 사격장 만들기
+const std = (color, o = {}) => new THREE.MeshStandardMaterial({color, roughness: .9, ...o});
+const hitWorld = [];   // 빗나간 탄이 맞는 곳 (바닥, 흙둑)
+function box(w, h, d, mat, x, y, z, hit) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+  scene.add(m); if (hit) hitWorld.push(m);
+  return m;
+}
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 200), std(0xffffff, {map: sandTex}));
+ground.rotation.x = -Math.PI / 2; ground.position.z = -60; ground.receiveShadow = true;
+scene.add(ground); hitWorld.push(ground);
+
+const dirt = std(0x9c7a55), white = std(0xf2f0ea), wood = std(0x8a5d36), steel = std(0x4b5056, {roughness: .6, metalness: .3});
+box(100, 7, 10, dirt, 0, 3.5, -67, true);
+box(8, 5, 80, dirt, -23, 2.5, -30, true);
+box(8, 5, 80, dirt, 23, 2.5, -30, true);
+for (const x of [-9, -3, 3, 9]) box(.08, .02, 60, white, x, .01, -30);
+box(22, .02, .1, std(0xd8382a), 0, .012, -.3);
+box(3, .08, .7, wood, 0, .92, -.55);
+for (const x of [-1.4, 1.4]) box(.08, .9, .6, wood, x, .45, -.55);
+for (const x of [-11.5, 11.5]) box(.2, 1.2, .2, steel, x, .6, -.6);
+
+// 거리 표지판
+for (let d = 10; d <= 50; d += 10) {
+  box(.12, 1.2, .12, white, -12, .6, -d);
+  const tex = canvasTex(256, 112, (g, w, h) => {
+    g.fillStyle = '#f2c230'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1d1d1d'; g.font = 'bold 76px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(d + 'm', w / 2, h / 2 + 4);
+  });
+  const sign = box(1.1, .48, .06, [std(0xf2c230), std(0xf2c230), std(0xf2c230), std(0xf2c230), std(0xffffff, {map: tex}), std(0xf2c230)], -12, 1.35, -d);
+  sign.rotation.y = .5;
+}
+// 나무
+const leaf = std(0x3f7a3a, {flatShading: true}), bark = std(0x5e4129);
+for (const [x, z, h] of [[-32,-76,10],[-18,-80,8],[-5,-82,11],[9,-79,9],[22,-81,10],[35,-76,8],[-33,-45,9],[-34,-18,10],[33,-50,11],[34,-22,9],[-30,-62,7],[31,-64,8],[-45,-30,12],[46,-35,12]]) {
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(.18, .25, h * .35, 6), bark);
+  t.position.set(x, h * .175, z); t.castShadow = true; scene.add(t);
+  for (let i = 0; i < 3; i++) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(h * (.32 - i * .07), h * .38, 7), leaf);
+    c.position.set(x, h * (.42 + i * .2), z); c.castShadow = true; scene.add(c);
+  }
+}
+// 먼 산
+for (const [x, z, r, h] of [[-60,-140,40,22],[0,-150,50,28],[60,-140,40,20],[-110,-120,40,18],[110,-125,45,24]]) {
+  const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), std(0x8fa7b8, {flatShading: true}));
+  m.position.set(x, h / 2 - 1, z); scene.add(m);
+}
+
+// ------------------------------------------------------------ 표적
+const ringMats = [0xf4f4f4, 0x1e1e1e, 0x2f6fe0, 0xe0281e, 0xffd21a].map(c => std(c, {roughness: .7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}));
+const boardMat = std(0xd6d1c3), postMat = std(0x6e4b2e);
+const holeGeo = new THREE.CircleGeometry(.018, 10), holeMat = new THREE.MeshBasicMaterial({color: 0x111111, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4});
+const targets = [];
+function makeTarget() {
+  const g = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.BoxGeometry(.08, .9, .06), postMat);
+  post.position.set(0, .45, -.04);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, .04), boardMat);
+  board.position.y = TY;
+  for (const m of [post, board]) { m.castShadow = true; g.add(m); }
+  for (let i = 0; i < 5; i++) {
+    const out = TR - i * RING;
+    const r = new THREE.Mesh(new THREE.RingGeometry(Math.max(out - RING, 0.0001), out, 40), ringMats[i]);
+    r.position.set(0, TY, .021); g.add(r);
+  }
+  const holes = new THREE.Group(); g.add(holes);
+  scene.add(g);
+  const t = {g, board, holes};
+  board.userData.target = t;
+  return t;
+}
+function placeTarget(t, first) {
+  t.z = -(10 + Math.floor(rand(0, 8)) * 5);
+  t.baseX = rand(-8, 8);
+  const moving = Math.random() < .45;
+  t.amp = moving ? rand(1.5, 4.5) : 0;
+  t.speed = moving ? rand(.6, 1.5) : 0;
+  t.phase = rand(0, 6.28);
+  t.x = t.baseX;
+  t.fall = first ? 0 : Math.PI / 2;
+  t.state = first ? 'up' : 'rising';
+  t.timer = 0;
+  t.holes.clear();
+}
+for (let i = 0; i < 7; i++) { const t = makeTarget(); placeTarget(t, true); targets.push(t); }
+
+// ------------------------------------------------------------ 1인칭 총 (따로 그리는 장면)
+const vmScene = new THREE.Scene();
+vmScene.environment = envTex;
+vmScene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b5238, 1.2));
+const vmSun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+vmScene.add(vmSun);
+const vmFlash = new THREE.PointLight(0xffb060, 0, 2, 2);
+vmScene.add(vmFlash);
+const vmCam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.01, 10);
+const holder = new THREE.Group(), roller = new THREE.Group(), model = new THREE.Group();
+holder.add(roller); roller.add(model); vmScene.add(holder);
+model.rotation.y = Math.PI / 2;
+const magGroup = new THREE.Group();
+const MUZZLE = new THREE.Vector3(0.70, 0.028, 0), PORT = new THREE.Vector3(0.035, 0.03, 0.03), SIGHT_Y = 0.115;
+const flashSprite = new THREE.Sprite(new THREE.SpriteMaterial({map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
+flashSprite.position.copy(MUZZLE).add(new THREE.Vector3(0.05, 0, 0));
+flashSprite.visible = false;
+model.add(flashSprite);
+
+async function loadRifle() {
+  const bin = Uint8Array.from(atob(window.RIFLE_GLB), c => c.charCodeAt(0)).buffer;
+  const gltf = await new GLTFLoader().parseAsync(bin, '');
+  const root = gltf.scene;
+  model.add(root);
+  model.add(magGroup);
+  const magParts = [];
+  root.traverse(o => {
+    if (o.name.startsWith('optic_lens')) o.visible = false;       // 조준경 렌즈는 안 보이게 (들여다볼 수 있도록)
+    if (/^(magazine_|mag_rib|mag_baseplate)/.test(o.name)) magParts.push(o);
+    if (o.isMesh) o.material.side = THREE.DoubleSide;
+  });
+  vmScene.updateMatrixWorld(true);
+  for (const p of magParts) magGroup.attach(p);
+}
+
+// 탄피
+const shellGeo = new THREE.CylinderGeometry(.0048, .0048, .045, 8).rotateZ(Math.PI / 2);
+const shellMat = new THREE.MeshStandardMaterial({color: 0xc89a3c, metalness: 1, roughness: .3});
+const shells = [];
+
+// ------------------------------------------------------------ 소리 (코드로 만듦)
+let ac, sounds = {};
+function initAudio() {
+  if (ac) { ac.resume?.(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  const R = ac.sampleRate;
+  const make = (dur, fn) => {
+    const b = ac.createBuffer(1, Math.floor(dur * R), R), d = b.getChannelData(0);
+    let s = {lp: 0};
+    for (let i = 0; i < d.length; i++) d[i] = clamp(fn(i / R, s), -1, 1);
+    return b;
+  };
+  const n = () => Math.random() * 2 - 1;
+  sounds.shot = make(.4, (t, s) => { const x = n(); s.lp += (x - s.lp) * .3; return x * Math.exp(-t * 55) * .9 + s.lp * Math.exp(-t * 12) * .9 + Math.sin(t * 6.283 * (75 - t * 90)) * Math.exp(-t * 16) * .8; });
+  sounds.ding = make(.7, t => (Math.sin(t * 6.283 * 1250) * .5 + Math.sin(t * 6.283 * 1870) * .3 + Math.sin(t * 6.283 * 3110) * .15) * Math.exp(-t * 6.5) * .7);
+  sounds.click = make(.05, t => n() * Math.exp(-t * 250) * .8);
+  sounds.clack = make(.14, t => (n() * .6 + Math.sin(t * 6.283 * 420) * .5) * Math.exp(-t * 55) * .9);
+  sounds.thud = make(.18, (t, s) => { s.lp += (n() - s.lp) * .08; return s.lp * Math.exp(-t * 28) * 1.6; });
+  sounds.tink = make(.12, t => Math.sin(t * 6.283 * 4200) * Math.exp(-t * 40) * .25);
+}
+function play(name, pitch = rand(.95, 1.05), vol = 1, delay = 0) {
+  if (!ac || !sounds[name]) return;
+  const src = ac.createBufferSource(), g = ac.createGain();
+  src.buffer = sounds[name]; src.playbackRate.value = pitch; g.gain.value = vol * .6;
+  src.connect(g).connect(ac.destination); src.start(ac.currentTime + delay);
+}
+
+// ------------------------------------------------------------ 게임 상태
+let state = 'loading', clock = 0, gun, game, popups = [], puffs = [];
+const keys = new Set();
+let mouseDown = [false, false, false], locked = false;
+
+function newGame() {
+  gun = {ammo: MAG, cool: 0, ads: 0, kick: 0, flash: 0, reloading: false, rt: 0, sx: 0, sy: 0, bob: 0, ev: {}};
+  game = {time: ROUND_TIME, score: 0, shots: 0, hits: 0, bulls: 0, marker: 0, combo: 0, newBest: false};
+  for (const t of targets) placeTarget(t, true);
+  Object.assign(cam, {x: 0, z: 1.2, yaw: 0, pitch: 0});
+  for (const p of popups) p.el.remove();
+  popups = [];
+}
+newGame();
+
+// ------------------------------------------------------------ 화면 (패널)
+const overlay = $('overlay'), panel = $('panel'), hud = $('hud');
+function showPanel(kind) {
+  overlay.hidden = false;
+  if (kind === 'title') {
+    panel.innerHTML = `<h1>사격장</h1>
+      <p class="lead">60초 동안 표적을 최대한 많이 맞히세요!</p>
+      <div class="keys"><span><kbd>마우스</kbd>조준</span><span><kbd>왼쪽 클릭</kbd>발사 (누르면 연사)</span><span><kbd>오른쪽 클릭</kbd>정조준</span><span><kbd>WASD</kbd>이동</span><span><kbd>R</kbd>재장전</span><span><kbd>Esc</kbd>일시정지</span></div>
+      <p class="small">가운데일수록 · 멀수록 · 움직이는 표적일수록 · 연속으로 맞힐수록 점수가 높아요</p>
+      <div class="go">클릭해서 시작</div>
+      <p class="best">최고 점수 ${best}</p>`;
+  } else if (kind === 'pause') {
+    panel.innerHTML = `<h1 style="font-size:64px">일시정지</h1><div class="go">클릭해서 계속</div>`;
+  } else if (kind === 'result') {
+    const acc = game.shots ? Math.round(game.hits / game.shots * 100) : 0;
+    panel.innerHTML = `<h1 style="font-size:64px">끝!</h1>
+      <p class="lead" style="font-size:28px">점수 ${game.score}</p>
+      <p class="best">${game.newBest ? '★ 새 최고 기록! ★' : '최고 점수 ' + best}</p>
+      <div class="stats"><span><b>${game.shots}</b>발사</span><span><b>${game.hits}</b>명중</span><span><b>${acc}%</b>명중률</span><span><b>${game.bulls}</b>정중앙</span></div>
+      <div class="go">다시 하기</div>`;
+  }
+}
+function lockPointer() {
+  try {
+    const p = renderer.domElement.requestPointerLock?.();
+    p?.catch?.(() => {});
+  } catch (e) {}
+}
+overlay.addEventListener('click', () => {
+  if (state === 'loading') return;
+  initAudio();
+  if (state === 'title' || state === 'result') newGame();
+  state = 'play';
+  overlay.hidden = true; hud.hidden = false;
+  lockPointer();
+});
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === renderer.domElement;
+  if (!locked && state === 'play') { state = 'pause'; showPanel('pause'); mouseDown = [false, false, false]; }
+});
+
+// ------------------------------------------------------------ 입력
+addEventListener('mousemove', e => {
+  if (state !== 'play') return;
+  const sens = 0.0022 * (camera.fov / 72);
+  cam.yaw -= e.movementX * sens;
+  cam.pitch = clamp(cam.pitch - e.movementY * sens, -1.2, 1.2);
+  gun.sx = clamp(gun.sx - e.movementX * .00012, -.02, .02);
+  gun.sy = clamp(gun.sy + e.movementY * .00012, -.02, .02);
+});
+addEventListener('mousedown', e => {
+  if (state !== 'play') return;
+  mouseDown[e.button] = true;
+  if (!locked) lockPointer();
+  if (e.button === 0 && gun.ammo === 0 && !gun.reloading) { play('click'); startReload(); }
+});
+addEventListener('mouseup', e => { mouseDown[e.button] = false; });
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+  keys.add(e.code);
+  if (e.code === 'KeyR' && state === 'play') startReload();
+  if (e.code === 'Escape' && state === 'play' && !locked) { state = 'pause'; showPanel('pause'); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); mouseDown = [false, false, false]; });
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = vmCam.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix();
+});
+const moving = () => keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
+
+// ------------------------------------------------------------ 사격
+const ray = new THREE.Raycaster();
+const tmpV = new THREE.Vector3(), tmpE = new THREE.Euler(0, 0, 0, 'YXZ');
+function shoot() {
+  gun.ammo--; gun.cool = .095; gun.kick = Math.min(gun.kick + 1, 2.2); gun.flash = .05;
+  game.shots++;
+  play('shot');
+  const ads = smooth(gun.ads);
+  cam.pitch += lerp(.016, .007, ads);
+  cam.yaw += (Math.random() - .5) * lerp(.01, .004, ads);
+  ejectShell();
+
+  const spread = lerp(.03, .0015, ads) + (moving() ? lerp(.02, .006, ads) : 0);
+  tmpE.set(cam.pitch + rand(-spread, spread), cam.yaw + rand(-spread, spread), 0, 'YXZ');
+  const dir = tmpV.set(0, 0, -1).applyEuler(tmpE);
+  ray.set(camera.position, dir);
+  const objs = [...targets.filter(t => t.state === 'up').map(t => t.board), ...hitWorld];
+  const hit = ray.intersectObjects(objs, false)[0];
+  if (!hit) { game.combo = 0; return; }
+
+  const t = hit.object.userData.target;
+  if (t) {
+    const local = t.g.worldToLocal(hit.point.clone());
+    const hole = new THREE.Mesh(holeGeo, holeMat);
+    hole.position.set(local.x, local.y, .026); t.holes.add(hole);
+    const r = Math.hypot(local.x, local.y - TY);
+    if (r <= TR) {
+      const ring = Math.min(Math.floor(r / RING), 4);
+      game.combo++;
+      const total = (5 - ring) * 2 + Math.floor(-t.z / 10) + (t.amp > 0 ? 3 : 0) + Math.min(game.combo - 1, 5);
+      game.score += total; game.hits++;
+      if (ring === 0) game.bulls++;
+      game.marker = .18;
+      t.state = 'falling';
+      play('ding', ring === 0 ? 1.25 : 1);
+      addPopup(hit.point, (ring === 0 ? '정중앙! ' : '') + '+' + total, ring === 0);
+      return;
+    }
+    play('clack', .7);
+  } else {
+    play('thud', rand(.9, 1.1), .8);
+  }
+  game.combo = 0;
+  addPuff(hit.point);
+}
+function addPopup(p, text, bull) {
+  const el = document.createElement('div');
+  el.className = 'pop' + (bull ? ' bull' : '');
+  el.textContent = text;
+  hud.appendChild(el);
+  popups.push({el, p: p.clone().add(new THREE.Vector3(0, .3, 0)), life: 1.1});
+}
+function addPuff(p) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map: puffTex, transparent: true, depthWrite: false, fog: true}));
+  s.position.copy(p); scene.add(s);
+  puffs.push({s, life: .7});
+}
+function ejectShell() {
+  const m = new THREE.Mesh(shellGeo, shellMat);
+  model.localToWorld(m.position.copy(PORT));
+  vmScene.add(m);
+  shells.push({m, v: new THREE.Vector3(rand(.9, 1.3), rand(.8, 1.2), rand(.1, .4)), spin: rand(15, 25), life: .7, tink: false});
+}
+function startReload() {
+  if (gun.reloading || gun.ammo === MAG) return;
+  gun.reloading = true; gun.rt = 0; gun.ev = {};
+}
+function reloadPose() {
+  if (!gun.reloading) return [0, 0];
+  const t = gun.rt;
+  const tilt = smooth(t / .3) * (1 - smooth((t - 1.4) / .4));
+  let drop = 0;
+  if (t < .35) drop = 0;
+  else if (t < .7) drop = smooth((t - .35) / .35) * .45;
+  else if (t < .8) drop = .45;
+  else if (t < 1.15) drop = (1 - smooth((t - .8) / .35)) * .3;
+  return [tilt, drop];
+}
+
+// ------------------------------------------------------------ 업데이트
+function updateTargets(dt) {
+  for (const t of targets) {
+    if (t.amp > 0 && t.state !== 'down') t.x = t.baseX + Math.sin(clock * t.speed + t.phase) * t.amp;
+    if (t.state === 'falling') { t.fall = Math.min(t.fall + dt * 7, Math.PI / 2); if (t.fall >= Math.PI / 2) { t.state = 'down'; t.timer = 0; } }
+    else if (t.state === 'down') { t.timer += dt; if (t.timer > 1.2) placeTarget(t, false); }
+    else if (t.state === 'rising') { t.fall = Math.max(t.fall - dt * 4, 0); if (t.fall <= 0) t.state = 'up'; }
+    t.g.position.set(t.x, 0, t.z);
+    t.g.rotation.x = -t.fall;
+  }
+}
+
+function update(dt) {
+  clock += dt;
+  updateTargets(dt);
+  for (let i = puffs.length - 1; i >= 0; i--) {
+    const p = puffs[i]; p.life -= dt;
+    const k = 1 - p.life / .7;
+    p.s.scale.setScalar(.25 + k * .9); p.s.material.opacity = Math.max(p.life / .7, 0) * .85;
+    p.s.position.y += dt * .4;
+    if (p.life <= 0) { scene.remove(p.s); p.s.material.dispose(); puffs.splice(i, 1); }
+  }
+  for (let i = shells.length - 1; i >= 0; i--) {
+    const s = shells[i]; s.life -= dt;
+    s.v.y -= 9.8 * dt;
+    s.m.position.addScaledVector(s.v, dt);
+    s.m.rotation.y += s.spin * dt; s.m.rotation.z += s.spin * .7 * dt;
+    if (s.life < .25 && !s.tink) { s.tink = true; play('tink', rand(.9, 1.3), .6); }
+    if (s.life <= 0) { vmScene.remove(s.m); shells.splice(i, 1); }
+  }
+
+  if (state !== 'play') {
+    if (state === 'title' || state === 'result') { cam.yaw = Math.sin(clock * .15) * .35; cam.pitch = -.04; }
+    return;
+  }
+
+  // 이동
+  let mx = 0, mz = 0;
+  if (keys.has('KeyW')) mz--; if (keys.has('KeyS')) mz++;
+  if (keys.has('KeyA')) mx--; if (keys.has('KeyD')) mx++;
+  if (mx || mz) {
+    const l = Math.hypot(mx, mz), sp = lerp(3.2, 1.4, gun.ads) * dt;
+    mx /= l; mz /= l;
+    const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw);
+    cam.x = clamp(cam.x + (mx * c + mz * s) * sp, -10.5, 10.5);
+    cam.z = clamp(cam.z + (-mx * s + mz * c) * sp, 0, 3.5);
+    gun.bob += dt * 9;
+  }
+
+  gun.ads = clamp(gun.ads + (mouseDown[2] && !gun.reloading ? dt * 6 : -dt * 7), 0, 1);
+  gun.cool -= dt;
+  if (mouseDown[0] && gun.cool <= 0 && !gun.reloading && gun.ammo > 0) { shoot(); if (gun.ammo === 0) gun.cool = .25; }
+  if (gun.ammo === 0 && !gun.reloading && !mouseDown[0]) startReload();
+  if (gun.reloading) {
+    gun.rt += dt;
+    if (gun.rt > .35 && !gun.ev.out) { gun.ev.out = 1; play('click', .8); }
+    if (gun.rt > 1.15 && !gun.ev.in) { gun.ev.in = 1; play('clack'); gun.ammo = MAG; }
+    if (gun.rt >= RELOAD) gun.reloading = false;
+  }
+  gun.kick *= Math.exp(-dt * 14);
+  gun.flash = Math.max(gun.flash - dt, 0);
+  gun.sx *= Math.exp(-dt * 8); gun.sy *= Math.exp(-dt * 8);
+  game.marker = Math.max(game.marker - dt, 0);
+
+  game.time -= dt;
+  if (game.time <= 0) {
+    game.time = 0;
+    state = 'result';
+    if (game.score > best) {
+      best = game.score; game.newBest = true;
+      try { localStorage.setItem('range-best', best); } catch (e) {}
+    }
+    try { document.exitPointerLock?.(); } catch (e) {}
+    hud.hidden = true;
+    showPanel('result');
+  }
+}
+
+// ------------------------------------------------------------ HUD
+const bulletsEl = $('bullets');
+bulletsEl.innerHTML = Array.from({length: MAG}, () => '<i></i>').join('');
+const bulletEls = [...bulletsEl.children];
+$('cross').innerHTML = '<i></i><i></i><i></i><i></i>';
+const crossEls = [...$('cross').children];
+$('marker').innerHTML = [[-1,-1],[1,-1],[-1,1],[1,1]].map(([x, y]) =>
+  `<i style="transform:translate(${x * 12 - 5}px,${y * 12 - 1}px) rotate(${x * y * 45}deg)"></i>`).join('');
+let lastHud = '';
+function drawHud() {
+  const ads = smooth(gun.ads);
+  const gap = 8 + gun.kick * 6 + (moving() ? 10 : 0), a = Math.max(0, 1 - ads / .9);
+  const css = [[-gap - 10, -1, 10, 2], [gap, -1, 10, 2], [-1, -gap - 10, 2, 10], [-1, gap, 2, 10]];
+  crossEls.forEach((e, i) => { const [x, y, w, h] = css[i]; e.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;opacity:${a}`; });
+  $('dot').style.opacity = ads > .85 ? (ads - .85) / .15 : 0;
+  $('marker').style.opacity = game.marker / .18;
+
+  const tl = Math.ceil(game.time);
+  const key = [game.score, game.combo, tl, gun.ammo, gun.reloading].join();
+  if (key !== lastHud) {
+    lastHud = key;
+    $('score').textContent = game.score;
+    $('combo').textContent = game.combo >= 2 ? `연속 ${game.combo}!` : '';
+    $('time').textContent = `${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}`;
+    $('time').classList.toggle('low', tl <= 10);
+    $('ammo').innerHTML = `${gun.ammo} <span>/ ${MAG}</span>`;
+    $('ammo').classList.toggle('low', gun.ammo <= 5);
+    bulletEls.forEach((e, i) => e.classList.toggle('e', i >= gun.ammo));
+    $('hint').textContent = gun.reloading ? '재장전 중…' : gun.ammo <= 5 ? 'R 키로 재장전' : '';
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i]; p.life -= 1 / 60; p.p.y += .008;
+    const v = p.p.clone().project(camera);
+    p.el.style.left = (v.x * .5 + .5) * innerWidth + 'px';
+    p.el.style.top = (1 - (v.y * .5 + .5)) * innerHeight + 'px';
+    p.el.style.opacity = Math.min(1, p.life * 2);
+    if (p.life <= 0 || v.z > 1) { p.el.remove(); popups.splice(i, 1); }
+  }
+}
+
+// ------------------------------------------------------------ 그리기
+function render() {
+  const ads = smooth(gun.ads);
+  camera.fov = lerp(72, 38, ads); camera.updateProjectionMatrix();
+  camera.position.set(cam.x, EYE, cam.z);
+  camera.rotation.set(cam.pitch, cam.yaw, 0);
+  flashLight.position.copy(camera.position);
+  flashLight.intensity = gun.flash > 0 ? 25 : 0;
+
+  renderer.clear();
+  renderer.render(scene, camera);
+
+  if (state === 'play' || state === 'pause') {
+    const [tilt, drop] = reloadPose();
+    const bobA = 1 - ads * .85;
+    const bx = Math.sin(gun.bob) * .006 * bobA, by = Math.abs(Math.cos(gun.bob)) * .006 * bobA;
+    const breathe = Math.sin(clock * 1.6) * .0015 * (1 - ads * .7);
+    holder.position.set(
+      lerp(.17, 0, ads) + gun.sx + bx,
+      lerp(-.215, -SIGHT_Y, ads) + gun.sy - by + breathe - tilt * .06,
+      lerp(-.5, -.2, ads) + gun.kick * .022);
+    holder.rotation.set(gun.kick * .035 * lerp(1, .35, ads) - tilt * .35, 0, 0);
+    roller.rotation.set(0, lerp(.05, 0, ads), tilt * .7);
+    magGroup.position.set(drop * .2, -drop, 0);
+    magGroup.visible = drop < .44;
+    flashSprite.visible = gun.flash > 0;
+    flashSprite.material.rotation = Math.random() * 6.28;
+    flashSprite.scale.setScalar(lerp(.16, .12, ads));
+    vmFlash.position.copy(model.localToWorld(tmpV.copy(MUZZLE)));
+    vmFlash.intensity = gun.flash > 0 ? 3 : 0;
+    vmCam.fov = lerp(55, 45, ads); vmCam.updateProjectionMatrix();
+    // 햇빛 방향을 카메라 기준으로 맞춤
+    vmSun.position.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(camera.quaternion.clone().invert());
+    renderer.clearDepth();
+    renderer.render(vmScene, vmCam);
+  }
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 1 / 20); last = now;
+  update(dt);
+  render();
+  if (state === 'play' || state === 'pause') drawHud();
+  requestAnimationFrame(frame);
+}
+
+loadRifle().then(() => {
+  $('loading').remove();
+  state = 'title';
+  showPanel('title');
+  requestAnimationFrame(frame);
+}).catch(err => {
+  $('loading').textContent = '총 모델을 불러오지 못했어요: ' + err.message;
+});
+}
+</script>
+</body>
+</html>
